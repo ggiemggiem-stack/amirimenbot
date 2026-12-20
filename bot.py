@@ -16,6 +16,8 @@ from aiogram.types import (
     KeyboardButton
 )
 from dotenv import load_dotenv
+from aiohttp import web
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
@@ -325,7 +327,45 @@ async def admin(message: Message):
 
 async def main():
     init_db()
-    await dp.start_polling(bot)
+
+    host = os.getenv("RENDER_EXTERNAL_HOSTNAME")
+    port = int(os.getenv("PORT", "10000"))
+
+    if not host:
+        raise RuntimeError("RENDER_EXTERNAL_HOSTNAME is missing")
+
+    webhook_path = "/telegram-webhook"
+    webhook_secret = "amirimen_webhook_secret_2026"
+
+    app = web.Application()
+
+    SimpleRequestHandler(
+        dispatcher=dp,
+        bot=bot,
+        secret_token=webhook_secret
+    ).register(app, path=webhook_path)
+
+    setup_application(app, dp, bot=bot)
+
+    await bot.set_webhook(
+        url=f"https://{host}{webhook_path}",
+        secret_token=webhook_secret
+    )
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+
+    logging.info("Webhook server started on port %s", port)
+
+    try:
+        await asyncio.Event().wait()
+    finally:
+        await runner.cleanup()
+        await bot.session.close()
+
 
 if __name__ == "__main__":
     asyncio.run(main())
